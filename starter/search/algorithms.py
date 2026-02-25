@@ -139,20 +139,105 @@ class CBSState:
         """
         Computes the cost of a CBS state. Assumes the sum of the cost of the paths as the objective function.
         """
-        pass
+        self._cost = 0
+        self._paths = {}
+
+        astar = AStar(self._map)
+
+        for i in range(self._k):
+            start = State(self._starts[i].get_x(), self._starts[i].get_y())
+            goal  = State(self._goals[i].get_x(), self._goals[i].get_y())
+
+            cost, path = astar.search(start, goal, self._constraints[i])
+
+            # IMPORTANT: If low-level A* fails, this CBS node is invalid (dead-end)
+            if cost == -1 or path is None:
+                self._cost = float("inf")
+                self._paths = {}
+                return
+
+            self._paths[i] = path
+            self._cost += cost
     
     def is_solution(self):
         """
         Verifies whether a CBS state is a solution. If it isn't, it returns False and a tuple with 
         the conflicting state and time step; returns True, None otherwise. 
         """
-        pass
+        if not self._paths:
+            return False, None  # compute_cost should be called first
+
+        # find how long we need to simulate (longest path length)
+        max_time = 0
+        for i in range(self._k):
+            max_time = max(max_time, len(self._paths[i]))
+
+        for t in range(max_time):
+            occupied = {}  # (x,y) -> agent id
+
+            for i in range(self._k):
+                path = self._paths[i]
+
+                if t < len(path):
+                    s = path[t]
+                else:
+                    s = path[-1]
+
+                key = (s.get_x(), s.get_y())
+
+                if key in occupied:
+                    conflict_state = State(key[0], key[1])
+                    conflict_state.set_g(t)
+                    return False, (conflict_state, t)
+
+                occupied[key] = i
+
+        return True, None
 
     def successors(self):
         """
         Generates the two children of a CBS state that doesn't represent a solution.
         """
-        pass
+        sol, conflict = self.is_solution()
+        if sol:
+            return []
+
+        conflict_state, conflict_time = conflict
+        cx, cy = conflict_state.get_x(), conflict_state.get_y()
+
+        # find two agents that are in the conflicting cell at the conflicting time
+        agents_in_conflict = []
+        for i in range(self._k):
+            path = self._paths[i]
+
+            if conflict_time < len(path):
+                s = path[conflict_time]
+            else:
+                s = path[-1]
+
+            if s.get_x() == cx and s.get_y() == cy:
+                agents_in_conflict.append(i)
+
+        a1 = agents_in_conflict[0]
+        a2 = agents_in_conflict[1]
+
+        children = []
+
+        # child 1: constrain a1
+        c1 = CBSState(self._map, self._starts, self._goals)
+        c1._constraints = copy.deepcopy(self._constraints)
+        c1.set_constraint(conflict_state, conflict_time, a1)
+        c1.compute_cost()
+        children.append(c1)
+
+        # child 2: constrain a2
+        c2 = CBSState(self._map, self._starts, self._goals)
+        c2._constraints = copy.deepcopy(self._constraints)
+        c2.set_constraint(conflict_state, conflict_time, a2)
+        c2.compute_cost()
+        children.append(c2)
+
+        return children
 
     def set_constraint(self, conflict_state, conflict_time, agent):
         """
@@ -186,6 +271,22 @@ class CBS():
         """
         Performs CBS search for the problem defined in start.
         """
+        # root needs paths + cost computed first
+        start.compute_cost()
+
+        OPEN = []
+        heapq.heappush(OPEN, start)
+
+        while len(OPEN) > 0:
+            node = heapq.heappop(OPEN)
+
+            sol, _ = node.is_solution()
+            if sol:
+                return node._paths, node._cost
+
+            for child in node.successors():
+                heapq.heappush(OPEN, child)
+
         return None, None
         
 class AStar():
